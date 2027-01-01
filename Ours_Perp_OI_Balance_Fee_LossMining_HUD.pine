@@ -1,0 +1,69 @@
+// This Pine Script™ source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © OursProtocol (https://ours.meme/learn/loss-mining) — Open-Source Perp Breakeven, OI-Balance Fee & T+1 Loss-Mining HUD
+
+//@version=5
+indicator("Perp 50x Fee-Adjusted Breakeven & T+1 Loss-Mining Shield HUD", shorttitle="Ours Perp Breakeven HUD", overlay=true)
+
+// ─── Trader Inputs ───
+grpPos     = "Position & Leverage Simulator"
+isLong     = input.bool(true, "Direction: Long (uncheck for Short)", group=grpPos)
+entryInput = input.float(0.0, "Custom Entry Price (0 = Live Close)", minval=0.0, group=grpPos)
+marginUsd  = input.float(200.0, "Collateral Margin (USDC)", minval=10.0, step=50.0, group=grpPos)
+leverage   = input.float(25.0, "Leverage (1x - 50x)", minval=1.0, maxval=50.0, step=1.0, group=grpPos)
+holdHours  = input.float(24.0, "Target Hold Duration (Hours, for T+1 Weight)", minval=0.5, maxval=168.0, step=1.0, group=grpPos)
+
+grpRates   = "Fee Tier Comparison"
+balFeePct  = input.float(0.02, "OI-Balancing Fee % (Ours Improver)", minval=0.0, step=0.01, group=grpRates)
+legFeePct  = input.float(0.06, "Legacy Taker / Skew Fee %", minval=0.01, step=0.01, group=grpRates)
+maintPct   = input.float(1.00, "Maintenance Margin Buffer %", minval=0.2, maxval=5.0, step=0.1, group=grpRates)
+
+// ─── Math ───
+refEntry    = entryInput > 0 ? entryInput : close
+notionalUsd = marginUsd * leverage
+roundOurs   = (balFeePct * 2.0) / 100.0
+roundLeg    = (legFeePct * 2.0) / 100.0
+
+beOurs = isLong ? refEntry * (1.0 + roundOurs) : refEntry * (1.0 - roundOurs)
+beLeg  = isLong ? refEntry * (1.0 + roundLeg)  : refEntry * (1.0 - roundLeg)
+
+liqMoveFrac = math.max(0.002, (1.0 / leverage) - (maintPct / 100.0))
+estLiqPrice = isLong ? refEntry * (1.0 - liqMoveFrac) : refEntry * (1.0 + liqMoveFrac)
+
+// T+1 Anti-Wash Loss-Mining Weight (Ours v1 specification: Liquidation = 100% weight; normal stop = min(100%, holdHours / 24h))
+stopWeightPct = math.min(100.0, (holdHours / 24.0) * 100.0)
+liqEligibleUsd  = marginUsd * 1.0
+stopEligibleUsd = marginUsd * (stopWeightPct / 100.0)
+
+// ─── Visual Plots on Chart ───
+plot(beOurs, title="0.02% OI-Balancing Round-Trip Breakeven", color=color.new(#D4FF33, 0), linewidth=2)
+plot(beLeg,  title="Legacy 0.06% Taker Round-Trip Breakeven", color=color.new(#FF8A00, 15), linewidth=1, style=plot.style_circles)
+plot(estLiqPrice, title="Estimated Liquidation Trigger (100% T+1 Loss-Mining Weight)", color=color.new(#FF3B69, 10), linewidth=2, style=plot.style_cross)
+
+// ─── HUD Dashboard ───
+var table panel = table.new(position.bottom_right, 2, 7, bgcolor=color.new(#120E1E, 8), border_color=color.new(#D4FF33, 45), border_width=1)
+
+if barstate.islast
+    feeUsdOurs = notionalUsd * roundOurs
+    feeUsdLeg  = notionalUsd * roundLeg
+    savedUsd   = feeUsdLeg - feeUsdOurs
+
+    table.cell(panel, 0, 0, "OURS 50x PERP & T+1 SHIELD", text_color=#120E1E, bgcolor=#D4FF33, text_size=size.small, text_halign=text.align_left)
+    table.cell(panel, 1, 0, str.format("{0} {1,number,#}x | ${2,number,#} Notional", isLong ? "LONG" : "SHORT", leverage, notionalUsd), text_color=#D4FF33, bgcolor=#1D1730, text_size=size.small)
+
+    table.cell(panel, 0, 1, "0.02% Balancing Breakeven", text_color=#F4F3EE, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(panel, 1, 1, str.format("${0,number,#.####} (RT Fee ${1,number,#.##})", beOurs, feeUsdOurs), text_color=#D4FF33, text_size=size.tiny)
+
+    table.cell(panel, 0, 2, "0.06% Legacy Breakeven", text_color=#F4F3EE, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(panel, 1, 2, str.format("${0,number,#.####} (Save ${1,number,#.##}/trade)", beLeg, savedUsd), text_color=#FF8A00, text_size=size.tiny)
+
+    table.cell(panel, 0, 3, "Est. Liquidation Line", text_color=#F4F3EE, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(panel, 1, 3, str.format("${0,number,#.####} (100% T+1 Weight)", estLiqPrice), text_color=#FF3B69, text_size=size.tiny)
+
+    table.cell(panel, 0, 4, "T+1 Loss-Mining Eligible Weight", text_color=#F4F3EE, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(panel, 1, 4, str.format("Liq: ${0,number,#.##} | {1,number,#}h Stop: ${2,number,#.##}", liqEligibleUsd, holdHours, stopEligibleUsd), text_color=#D4FF33, text_size=size.tiny)
+
+    table.cell(panel, 0, 5, "Profit Haircut / Referral Split", text_color=#F4F3EE, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(panel, 1, 5, "0% Haircut | Up to 40% Instant USDC", text_color=#F4F3EE, text_size=size.tiny)
+
+    table.cell(panel, 0, 6, "Top 10 Markets Revenue Pool", text_color=#B8B5C6, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(panel, 1, 6, "50% Month-1 Revenue (ours.meme/campaigns)", text_color=#D4FF33, text_size=size.tiny)
